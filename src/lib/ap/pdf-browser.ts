@@ -30,7 +30,7 @@ export async function inspectPdf(
     }
     return { pages: pdf.numPages, textChars: firstPageChars, text: text.slice(0, 30_000) };
   } finally {
-    void pdf.destroy();
+    void pdf.loadingTask.destroy();
   }
 }
 

@@ -28,3 +28,10 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- **Rules decide, AI only reads and explains.** All approval logic lives in `src/lib/ap/rules.ts` as pure functions with no model or database calls; tests in `src/test/ap-rules.test.ts`. Why: every decision must be reproducible and auditable.
+- **Server functions, not edge functions.** The build guide's "extract-invoice" and "evaluate-invoice" are `extractInvoice` / `evaluateInvoice` in `src/lib/ap/runs.functions.ts`, backed by `src/lib/ap/pipeline.server.ts`. Why: this stack does not use edge functions.
+- **No sign-in; the browser only reads.** Tables are read-only to the browser and all writes go through server functions with the service client. Why: the user chose an open demo, and writes must still pass through the rules engine.
+- **AI models:** extraction uses the current Gemini Flash model and the explanation uses the workspace default text model, set in `src/lib/ap/extraction-schema.ts`. Why: the guide's `google/gemini-2.5-flash` is deprecated on the gateway.

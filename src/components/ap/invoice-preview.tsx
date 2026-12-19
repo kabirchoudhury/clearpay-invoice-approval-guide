@@ -50,10 +50,11 @@ export function InvoicePreview({ path, fileName }: { path: string; fileName: str
         await page.render({ canvas, viewport }).promise;
         canvases.push(canvas);
       }
-      void pdf.destroy();
+      const total = pdf.numPages;
+      void pdf.loadingTask.destroy();
       if (cancelled) return;
       el.replaceChildren(...canvases);
-      setPages(pdf.numPages);
+      setPages(total);
     })().catch((error: unknown) => {
       console.error(error);
       if (!cancelled) setRenderError(true);

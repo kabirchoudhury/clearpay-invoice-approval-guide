@@ -538,7 +538,7 @@ export function matchPO(
     const prior = num(po.invoiced_to_date) ?? 0;
     balanceNote =
       balanceResult === "pass"
-        ? `PO-covered charges ${money(baseBilled)} fit the remaining balance ${money(remaining)}${prior > 0 ? ` (PO ${money(num(po.po_total))}, ${money(prior)} already billed)` : ""}.`
+        ? `PO-covered charges ${money(baseBilled)} fit the remaining balance ${money(remaining)}${acceptedOverage > 0 ? ` once the ${money(round2(acceptedOverage))} accepted within tolerance is allowed for` : ""}${prior > 0 ? ` (PO ${money(num(po.po_total))}, ${money(prior)} already billed)` : ""}.`
         : `PO-covered charges ${money(baseBilled)} exceed the remaining balance ${money(remaining)} by ${money(over)}.`;
     if (balanceResult === "fail") {
       flags.push({ code: "OVER_PO_BALANCE", message: balanceNote });

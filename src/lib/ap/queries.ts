@@ -11,11 +11,14 @@ export const runQuery = (runId: string) =>
   queryOptions({
     queryKey: ["run", runId],
     queryFn: async () => {
-      const run = unwrap(
-        await supabase.from("invoice_runs").select("*").eq("id", runId).maybeSingle(),
-      );
-      if (!run) throw notFound();
-      return run;
+      const { data, error } = await supabase
+        .from("invoice_runs")
+        .select("*")
+        .eq("id", runId)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!data) throw notFound();
+      return data;
     },
   });
 
