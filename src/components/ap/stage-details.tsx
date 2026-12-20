@@ -36,7 +36,7 @@ function Td({ children, right, className }: { children: ReactNode; right?: boole
 function TableWrap({ children }: { children: ReactNode }) {
   return (
     <div className="overflow-x-auto rounded-md border border-border">
-      <table className="w-full min-w-[520px] border-collapse [&_tbody_tr]:border-t [&_tbody_tr]:border-border [&_thead]:bg-muted">
+      <table className="w-full min-w-[720px] border-collapse [&_tbody_tr]:border-t [&_tbody_tr]:border-border [&_thead]:bg-muted">
         {children}
       </table>
     </div>

@@ -456,7 +456,7 @@ async function explain(payload: unknown): Promise<string | null> {
     const stream = await streamResponse({
       model: REASONING_MODEL,
       instructions:
-        "You explain accounts-payable decisions to an AP clerk. Write 3 to 4 plain-English sentences in one paragraph. Use ONLY the facts in the stage results you are given: do not add, assume or recalculate anything, and do not change or question the decision — the rules engine has already made it. State the decision, the specific reason with the real numbers and names, and what was checked and passed. No bullet points, no headings, no jargon.",
+        "You explain accounts-payable decisions to an AP clerk. Write 3 to 4 short plain-English sentences in one paragraph, 80 words at most: lead with the decision and its single main reason, then only the most relevant checks. Do not list every check. Use ONLY the facts in the stage results you are given: do not add, assume or recalculate anything, and do not change or question the decision — the rules engine has already made it. State the decision, the specific reason with the real numbers and names, and what was checked and passed. No bullet points, no headings, no jargon.",
       input: JSON.stringify(payload),
     });
     let text = "";
