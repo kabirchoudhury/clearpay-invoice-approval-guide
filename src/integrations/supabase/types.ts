@@ -396,7 +396,26 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      run_decision_counts: {
+        Row: {
+          decision: string | null
+          runs: number | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
+      run_kpis: {
+        Row: {
+          auto_approved: number | null
+          avg_processing_ms: number | null
+          open_exceptions: number | null
+          processed: number | null
+          value_held: number | null
+          value_processed: number | null
+        }
+        ComputedFields: never
+        Relationships: []
+      }
     }
     Functions: {
       [_ in never]: never

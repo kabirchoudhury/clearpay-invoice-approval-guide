@@ -17,6 +17,7 @@ import type {
   PoResult,
   PriorInvoice,
   ResultStatus,
+  ReviewAction,
   Settings,
   Vendor,
   VendorCandidate,
@@ -329,6 +330,35 @@ function contractAllowance(
   };
 }
 
+/** One line standing in for several invoice lines of the same charge type. */
+function combineLines(first: ExtractedLine, lines: ExtractedLine[]): ExtractedLine {
+  const unit = lines.every((l) => l.unit_price !== null && l.unit_price === first.unit_price)
+    ? first.unit_price
+    : null;
+  const qty =
+    unit !== null && lines.every((l) => l.qty !== null)
+      ? round2(lines.reduce((s, l) => s + (l.qty ?? 0), 0))
+      : null;
+  return {
+    ...first,
+    description: lines.map((l) => l.description).join(" + "),
+    qty,
+    unit_price: unit,
+    amount: lines.every((l) => l.amount === null)
+      ? null
+      : round2(lines.reduce((s, l) => s + (l.amount ?? 0), 0)),
+    confidence: Math.min(...lines.map((l) => l.confidence)),
+  };
+}
+
+/** A fully invoiced PO backs up a duplicate finding. */
+export function poDuplicateEvidence(po: PoResult): string | null {
+  const number = po.details.po?.po_number;
+  return po.details.fully_invoiced && number
+    ? `PO ${number} is already fully invoiced, so this work has most likely been billed before.`
+    : null;
+}
+
 export function matchPO(
   extraction: Extraction,
   vendor: Vendor | null,
@@ -362,8 +392,31 @@ export function matchPO(
     const message = `PO ${po.po_number} belongs to ${po.vendor_id}, not ${vendor.vendor_id}.`;
     flags.push({ code: "PO_VENDOR_MISMATCH", message });
   }
-  if ((po.status ?? "").toLowerCase().startsWith("closed")) {
-    flags.push({ code: "PO_CLOSED", message: `PO ${po.po_number} is closed.` });
+  // A closed or used-up PO is not a mismatch: it is a sign the work was already billed.
+  const balanceNow = num(po.remaining_balance);
+  const fullyInvoiced =
+    (po.status ?? "").toLowerCase().startsWith("closed") ||
+    (balanceNow !== null && balanceNow <= 0.005);
+  if (fullyInvoiced) {
+    const message = `PO ${po.po_number} is already fully invoiced: ${money(num(po.invoiced_to_date))} of ${money(num(po.po_total))} billed, status ${po.status ?? "unknown"}.`;
+    return {
+      status: flags.length > 0 ? "failed" : "warning",
+      summary: `PO already fully invoiced. ${[...flags.map((f) => f.message), message].join(" ")} Nothing is left to bill against it.`,
+      flags: [...flags, { code: "PO_CLOSED", message }],
+      short_pay_amount: 0,
+      details: {
+        po,
+        rows: [],
+        balance: {
+          base_billed: 0,
+          remaining_balance: balanceNow,
+          result: "fail",
+          note: "PO already fully invoiced — there is no remaining balance to bill against.",
+        },
+        short_pay_amount: 0,
+        fully_invoiced: true,
+      },
+    };
   }
 
   const used = new Set<PoLine>();
@@ -395,7 +448,26 @@ export function matchPO(
   let acceptedOverage = 0;
   let shortPay = 0;
 
-  for (const line of extraction.line_items) {
+  // Itemised invoice lines against one bundled PO line: add them up and compare the total.
+  const byType = new Map<string, ExtractedLine[]>();
+  for (const l of extraction.line_items) {
+    if (l.charge_type === "TAX") continue;
+    byType.set(l.charge_type, [...(byType.get(l.charge_type) ?? []), l]);
+  }
+  const bundles = new Map<ExtractedLine, ExtractedLine[]>();
+  const bundledAway = new Set<ExtractedLine>();
+  for (const [type, lines] of byType) {
+    const first = lines[0];
+    if (!first || lines.length < 2) continue;
+    if (poLines.filter((p) => p.charge_type === type).length !== 1) continue;
+    bundles.set(first, lines);
+    for (const l of lines.slice(1)) bundledAway.add(l);
+  }
+
+  for (const source of extraction.line_items) {
+    if (bundledAway.has(source)) continue;
+    const group = bundles.get(source);
+    const line = group ? combineLines(source, group) : source;
     const amount = line.amount;
     const poLine = pickPoLine(line);
 
@@ -457,8 +529,13 @@ export function matchPO(
         variance: partial ? round2((amount ?? 0) - (poUnit ?? 0) * (line.qty ?? 0)) : variance,
         rule: variance === 0 ? "Exact match" : ruleName,
         result: ok ? "pass" : "fail",
-        note,
+        note: group
+          ? `${group.length} invoice lines bundled → PO line ${poLine.line_no ?? "?"}. ${note}`
+          : note,
         allowed_amount: ok ? amount : null,
+        ...(group
+          ? { bundled: group.map((l) => ({ description: l.description, amount: l.amount })) }
+          : {}),
       });
       baseBilled += amount ?? 0;
       if (ok && !partial && variance > 0) acceptedOverage += variance;
@@ -576,6 +653,7 @@ export function matchPO(
         note: balanceNote,
       },
       short_pay_amount: shortPay,
+      fully_invoiced: false,
     },
   };
 }
@@ -589,6 +667,7 @@ export function checkDuplicates(
   vendor: Vendor | null,
   vendors: Vendor[],
   prior: PriorInvoice[],
+  poEvidence: string | null = null,
 ): DuplicateResult {
   const normalized = normalizeInvoiceNumber(extraction.invoice_number);
   const history = prior.filter((p) => p.source === "history");
@@ -606,6 +685,7 @@ export function checkDuplicates(
         checked_runs: 0,
         matches: [],
         same_number_other_vendor: [],
+        supporting_evidence: poEvidence ? [poEvidence] : [],
       },
     };
   }
@@ -656,8 +736,9 @@ export function checkDuplicates(
     summary = `${checkedText} — match found: ${first.invoice_number ?? ""} (${state}) in ${where}.`;
     flags.push({
       code: "DUPLICATE",
-      message: `Invoice ${extraction.invoice_number ?? ""} duplicates ${first.invoice_number ?? ""} (${state}). ${first.reason}`,
+      message: `Invoice ${extraction.invoice_number ?? ""} duplicates ${first.invoice_number ?? ""} (${state}). ${first.reason}${poEvidence ? ` ${poEvidence}` : ""}`,
     });
+    if (poEvidence) summary += ` Supporting evidence: ${poEvidence}`;
   } else {
     summary = `${checkedText} — no duplicate.`;
     const other = sameNumberOtherVendor[0];
@@ -665,6 +746,7 @@ export function checkDuplicates(
       const name = vendors.find((v) => v.vendor_id === other.vendor_id)?.vendor_name;
       summary += ` Invoice # ${extraction.invoice_number ?? ""} also exists for ${other.vendor_id ?? "another vendor"}${name ? ` (${name})` : ""} — a different vendor, so it is not a duplicate.`;
     }
+    if (poEvidence) summary += ` Note: ${poEvidence} No matching earlier invoice was found.`;
   }
 
   return {
@@ -678,6 +760,7 @@ export function checkDuplicates(
       checked_runs: checkedRuns,
       matches,
       same_number_other_vendor: sameNumberOtherVendor,
+      supporting_evidence: poEvidence ? [poEvidence] : [],
     },
   };
 }
@@ -906,8 +989,9 @@ export function decide(input: {
       assigned_queue: "AP Clerk",
       approved_amount: 0,
       rule: "Priority 3: the invoice does not match its purchase order.",
-      next_action:
-        "Review the PO match exceptions with the requester and either correct the PO or return the invoice to the vendor.",
+      next_action: has("PO_CLOSED")
+        ? "The purchase order has nothing left to bill. Confirm with the requester whether this is new work that needs a new PO, or return the invoice to the vendor."
+        : "Review the PO match exceptions with the requester and either correct the PO or return the invoice to the vendor.",
     };
   }
   if (has("HIGH_VALUE")) {
@@ -950,4 +1034,93 @@ export function fallbackReasoning(decision: Decision, summaries: string[]): stri
   const flagText =
     decision.flags.length > 0 ? ` ${decision.flags.map((f) => f.message).join(" ")}` : "";
   return `${lead}${flagText} ${summaries.join(" ")}`.trim();
+}
+
+/* ------------------------------------------------------------------ */
+/* Decision card wording                                               */
+/* ------------------------------------------------------------------ */
+
+/** What the amount on a decision means: paid, waiting or held. */
+export function paymentStatus(
+  decision: string | null,
+  approvedAmount: number | null,
+  invoiceTotal: number | null,
+): { label: string; amount: string; sub: string | null } {
+  if (decision?.startsWith("HOLD")) {
+    return { label: "Payment on hold", amount: money(invoiceTotal), sub: "Nothing is paid until this is cleared" };
+  }
+  if (decision?.startsWith("ROUTE")) {
+    return { label: "Awaiting approval", amount: money(invoiceTotal), sub: "Nothing is paid until a reviewer approves" };
+  }
+  if (decision === "APPROVE_SHORT_PAY") {
+    return { label: "Approved to pay", amount: money(approvedAmount), sub: `of ${money(invoiceTotal)} invoiced` };
+  }
+  return { label: "Approved to pay", amount: money(approvedAmount), sub: null };
+}
+
+/* ------------------------------------------------------------------ */
+/* Reviewer actions                                                    */
+/* ------------------------------------------------------------------ */
+
+export const REVIEW_ACTIONS: { action: ReviewAction; label: string; past: string; help: string }[] = [
+  { action: "approve", label: "Approve", past: "approved", help: "Accept the recommendation and release the payment." },
+  { action: "approve_adjusted", label: "Approve adjusted amount", past: "approved an adjusted amount", help: "Release a different amount from the one recommended." },
+  { action: "reject", label: "Reject / return to vendor", past: "rejected and returned to vendor", help: "Pay nothing and send the invoice back to the vendor." },
+  { action: "override", label: "Override", past: "overrode the decision", help: "Release the full invoice despite the flags. A note is required." },
+];
+
+interface ReviewableRun {
+  decision: string | null;
+  invoice_total: number | null;
+  approved_amount: number | null;
+}
+
+/** The actions a reviewer may take on this run. A held payment is never released by a plain approve. */
+export function availableReviewActions(run: ReviewableRun): ReviewAction[] {
+  const hasTotal = run.invoice_total !== null && Number(run.invoice_total) > 0;
+  const canApprove = hasTotal && run.decision !== null && !run.decision.startsWith("HOLD");
+  return REVIEW_ACTIONS.map((a) => a.action).filter((a) =>
+    a === "approve" ? canApprove : a === "override" ? hasTotal : true,
+  );
+}
+
+export function reviewOutcome(
+  run: ReviewableRun,
+  input: { action: ReviewAction; amount?: number | null | undefined; note?: string | null | undefined },
+): { ok: true; approved_amount: number } | { ok: false; error: string } {
+  const total = run.invoice_total === null ? null : Number(run.invoice_total);
+  const note = (input.note ?? "").trim();
+  if (!availableReviewActions(run).includes(input.action)) {
+    return {
+      ok: false,
+      error:
+        input.action === "approve" && run.decision?.startsWith("HOLD")
+          ? "A held payment can only be released with an override and a note."
+          : "This invoice has no total to release. Enter the amount to pay instead.",
+    };
+  }
+  switch (input.action) {
+    case "approve":
+      return {
+        ok: true,
+        approved_amount: round2(
+          run.decision === "APPROVE_SHORT_PAY" ? Number(run.approved_amount ?? 0) : (total ?? 0),
+        ),
+      };
+    case "approve_adjusted": {
+      const amount = Number(input.amount);
+      if (input.amount === null || input.amount === undefined || !Number.isFinite(amount) || amount <= 0) {
+        return { ok: false, error: "Enter the amount to pay, greater than zero." };
+      }
+      if (total !== null && amount > total + 0.005) {
+        return { ok: false, error: `The adjusted amount cannot be more than the invoice total of ${money(total)}.` };
+      }
+      return { ok: true, approved_amount: round2(amount) };
+    }
+    case "reject":
+      return { ok: true, approved_amount: 0 };
+    case "override":
+      if (!note) return { ok: false, error: "An override needs a note explaining why." };
+      return { ok: true, approved_amount: round2(total ?? 0) };
+  }
 }

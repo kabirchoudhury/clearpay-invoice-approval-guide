@@ -25,6 +25,7 @@ import {
   decide,
   fallbackReasoning,
   matchPO,
+  poDuplicateEvidence,
   resolveVendor,
   runControls,
 } from "./rules";
@@ -547,7 +548,7 @@ export async function evaluateRun(runId: string): Promise<{ ok: boolean }> {
         paid_date: null,
       })),
     ];
-    const duplicate = checkDuplicates(extraction, vendor.vendor, vendors, prior);
+    const duplicate = checkDuplicates(extraction, vendor.vendor, vendors, prior, poDuplicateEvidence(po));
     await finishStage(runId, 6, duplicate.status, duplicate.summary, duplicate.details);
 
     // Stage 7 — Controls & risk

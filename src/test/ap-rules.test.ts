@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  availableReviewActions,
   checkDuplicates,
   decide,
   matchPO,
   normalizeInvoiceNumber,
+  paymentStatus,
+  poDuplicateEvidence,
+  reviewOutcome,
   resolveVendor,
   runControls,
 } from "@/lib/ap/rules";
@@ -68,6 +72,12 @@ const pos: Record<string, { header: PoHeader; lines: PoLine[] }> = {
     pl("4500018270", 3, "Chassis usage", "CHASSIS", 66, "DAY", 45, 2970),
     pl("4500018270", 4, "Security / ISPS fee", "SECURITY", 40, "CNTR", 42.25, 1690),
   ] },
+  "4500018252": { header: po("4500018252", "V-10047", 2142.1, 0), lines: [
+    pl("4500018252", 1, "Brake system service - Tractor Unit 4471 (parts)", "PARTS", 1, "JOB", 1284.6, 1284.6),
+    pl("4500018252", 2, "Labor - brake service", "LABOR", 6.5, "HR", 125, 812.5),
+    pl("4500018252", 3, "Shop supplies", "SUPPLIES", 1, "EA", 45, 45),
+  ] },
+  "4500017955": { header: { ...po("4500017955", "V-10021", 4105, 4105), status: "Closed" }, lines: [] },
   "4500018281": { header: po("4500018281", "V-10064", 4907.4, 0), lines: [
     pl("4500018281", 1, "Customs entry filing (Entry 7NM-3309124)", "BROKERAGE", 1, "EA", 175, 175),
     pl("4500018281", 2, "ISF filing", "BROKERAGE", 1, "EA", 35, 35),
@@ -114,7 +124,7 @@ function run(ex: Extraction, opts: { prior?: PriorInvoice[]; settings?: Settings
   const vendor = resolveVendor(ex, vendors);
   const p = pos[ex.po_number ?? ""];
   const poResult = matchPO(ex, vendor.vendor, p?.header ?? null, p?.lines ?? [], rates, settings);
-  const duplicate = checkDuplicates(ex, vendor.vendor, vendors, opts.prior ?? history);
+  const duplicate = checkDuplicates(ex, vendor.vendor, vendors, opts.prior ?? history, poDuplicateEvidence(poResult));
   const controls = runControls(ex, false, settings);
   return { vendor, po: poResult, duplicate, controls, decision: decide({ extraction: ex, vendor, po: poResult, duplicate, controls }) };
 }
@@ -208,6 +218,56 @@ describe("ClearPay AP rules engine — build kit scenarios", () => {
     expect(r.duplicate.details.matches[0]?.paid_date).toBe("2026-12-12");
     expect(r.decision.decision).toBe("HOLD_DUPLICATE");
     expect(r.decision.approved_amount).toBe(0);
+    // The closed PO is a warning, not a failure, and backs up the duplicate finding.
+    expect(r.po.status).toBe("warning");
+    expect(r.po.summary).toContain("PO already fully invoiced");
+    expect(r.duplicate.details.supporting_evidence?.[0]).toContain("4500017955");
+  });
+
+  it("a fully invoiced PO with no earlier invoice still goes to a person", () => {
+    const r = run(invoice({
+      vendor: "Ridgeline Carriers LLC", address: "4820 Industrial Blvd, Dallas TX 75207", phone: "(214) 555-0182", last4: "5512",
+      number: "RC-24-9001", date: "2026-12-18", po: "4500017955", total: 900,
+      lines: [line("Extra stop", "LINEHAUL", 1, "LOAD", 900, 900)],
+    }));
+    expect(r.po.status).toBe("warning");
+    expect(r.decision.decision).not.toBe("AUTO_APPROVE");
+    expect(r.decision.assigned_queue).toBe("AP Clerk");
+  });
+
+  it("06 three itemised parts lines are bundled against the single PO parts line", () => {
+    const ex = invoice({
+      vendor: "Apex Fleet Maintenance Inc.", address: "Columbus OH", phone: "(614) 555-0119", last4: "3306",
+      number: "10519", date: "2026-12-12", po: "4500018252", total: 2142.1,
+      lines: [
+        { ...line("Brake chambers (2), slack adjusters (2)", "PARTS", 1, "EA", 612.4, 612.4), unit_price: null },
+        { ...line("Brake shoes & drums - drive axles", "PARTS", 1, "EA", 547.2, 547.2), unit_price: null },
+        { ...line("Air lines, fittings, misc parts", "PARTS", 1, "EA", 125, 125), qty: null, unit_price: null },
+        line("Labor - brake system service", "LABOR", 6.5, "HR", 125, 812.5),
+        line("Shop supplies", "SUPPLIES", 1, "EA", 45, 45),
+      ],
+    });
+    const r = run(ex);
+    expect(r.po.status).toBe("passed");
+    expect(r.po.details.rows).toHaveLength(3);
+    expect(r.po.details.rows[0]?.bundled).toHaveLength(3);
+    expect(r.po.details.rows[0]?.invoice_amount).toBe(1284.6);
+    expect(r.po.details.rows[0]?.variance).toBe(0);
+    expect(r.po.details.rows[0]?.note).toContain("3 invoice lines bundled → PO line 1");
+  });
+
+  it("bundled lines that add up to more than the PO line still fail", () => {
+    const r = run(invoice({
+      vendor: "Apex Fleet Maintenance Inc.", address: "Columbus OH", phone: "(614) 555-0119", last4: "3306",
+      number: "10520", date: "2026-12-12", po: "4500018252", total: 2257.5,
+      lines: [
+        { ...line("Brake chambers", "PARTS", 1, "EA", 700, 700), unit_price: null },
+        { ...line("Brake shoes", "PARTS", 1, "EA", 700, 700), unit_price: null },
+        line("Labor - brake system service", "LABOR", 6.5, "HR", 125, 812.5),
+        line("Shop supplies", "SUPPLIES", 1, "EA", 45, 45),
+      ],
+    }));
+    expect(r.po.flags.map((f) => f.code)).toContain("PRICE_VARIANCE");
   });
 
   it("06 handwritten total change goes to a document specialist", () => {
@@ -235,5 +295,46 @@ describe("ClearPay AP rules engine — build kit scenarios", () => {
     expect(r.po.status).toBe("passed");
     expect(r.decision.decision).toBe("HOLD_VENDOR_VERIFICATION");
     expect(r.decision.next_action).toContain("(915) 555-0158");
+  });
+});
+
+describe("decision card wording", () => {
+  it("names the amount by what is happening to it", () => {
+    expect(paymentStatus("HOLD_DUPLICATE", 0, 4105)).toMatchObject({ label: "Payment on hold", amount: "$4,105.00" });
+    expect(paymentStatus("ROUTE_CONTROLLER", 0, 28640)).toMatchObject({ label: "Awaiting approval", amount: "$28,640.00" });
+    expect(paymentStatus("APPROVE_SHORT_PAY", 4200, 4500)).toEqual({ label: "Approved to pay", amount: "$4,200.00", sub: "of $4,500.00 invoiced" });
+    expect(paymentStatus("AUTO_APPROVE", 4312, 4312)).toEqual({ label: "Approved to pay", amount: "$4,312.00", sub: null });
+  });
+});
+
+describe("reviewer actions", () => {
+  const controller = { decision: "ROUTE_CONTROLLER", invoice_total: 28640, approved_amount: 0 };
+  const shortPay = { decision: "APPROVE_SHORT_PAY", invoice_total: 4500, approved_amount: 4200 };
+  const held = { decision: "HOLD_DUPLICATE", invoice_total: 4105, approved_amount: 0 };
+
+  it("approve releases the full total on a routed invoice and the recommended amount on a short-pay", () => {
+    expect(reviewOutcome(controller, { action: "approve" })).toEqual({ ok: true, approved_amount: 28640 });
+    expect(reviewOutcome(shortPay, { action: "approve" })).toEqual({ ok: true, approved_amount: 4200 });
+  });
+
+  it("override needs a note", () => {
+    expect(reviewOutcome(held, { action: "override", note: "  " }).ok).toBe(false);
+    expect(reviewOutcome(held, { action: "override", note: "Vendor confirmed separate load" })).toEqual({ ok: true, approved_amount: 4105 });
+  });
+
+  it("a held payment cannot be released with a plain approve", () => {
+    expect(availableReviewActions(held)).not.toContain("approve");
+    expect(reviewOutcome(held, { action: "approve" }).ok).toBe(false);
+  });
+
+  it("an adjusted amount must be above zero and no more than the invoice total", () => {
+    expect(reviewOutcome(shortPay, { action: "approve_adjusted", amount: 4350 })).toEqual({ ok: true, approved_amount: 4350 });
+    expect(reviewOutcome(shortPay, { action: "approve_adjusted", amount: 0 }).ok).toBe(false);
+    expect(reviewOutcome(shortPay, { action: "approve_adjusted", amount: 4500.5 }).ok).toBe(false);
+    expect(reviewOutcome(shortPay, { action: "approve_adjusted" }).ok).toBe(false);
+  });
+
+  it("reject pays nothing", () => {
+    expect(reviewOutcome(controller, { action: "reject" })).toEqual({ ok: true, approved_amount: 0 });
   });
 });

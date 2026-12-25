@@ -193,6 +193,8 @@ export interface PoMatchRow {
   result: "pass" | "warn" | "fail" | "info";
   note: string;
   allowed_amount: number | null;
+  /** Set when several invoice lines were added up against one PO line. */
+  bundled?: { description: string; amount: number | null }[];
 }
 
 export interface PoResult {
@@ -210,6 +212,8 @@ export interface PoResult {
       note: string;
     };
     short_pay_amount: number;
+    /** The PO is closed or has nothing left to bill. */
+    fully_invoiced?: boolean;
   };
 }
 
@@ -235,6 +239,7 @@ export interface DuplicateResult {
     checked_runs: number;
     matches: DuplicateMatch[];
     same_number_other_vendor: DuplicateMatch[];
+    supporting_evidence?: string[];
   };
 }
 
@@ -284,3 +289,5 @@ export const STAGES = [
   { no: 7, name: "Controls & risk" },
   { no: 8, name: "Decision" },
 ] as const;
+
+export type ReviewAction = "approve" | "approve_adjusted" | "reject" | "override";
