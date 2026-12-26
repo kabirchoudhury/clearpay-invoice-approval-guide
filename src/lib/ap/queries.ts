@@ -37,7 +37,7 @@ export const auditQuery = (runId: string) =>
   });
 
 const RUN_LIST_COLUMNS =
-  "id, created_at, file_name, status, decision, decision_label, assigned_queue, vendor_id, invoice_number, po_number, invoice_total, approved_amount, confidence_overall, processing_ms, reviewer_action" as const;
+  "id, created_at, file_name, status, decision, decision_label, assigned_queue, vendor_id, invoice_number, po_number, invoice_total, approved_amount, confidence_overall, processing_ms, reviewer_action, reviewed_at" as const;
 
 export const recentRunsQuery = queryOptions({
   queryKey: ["runs", "recent"],
@@ -47,6 +47,7 @@ export const recentRunsQuery = queryOptions({
         .from("invoice_runs")
         .select(RUN_LIST_COLUMNS)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(50),
     ),
 });
@@ -58,10 +59,11 @@ export const openExceptionsQuery = queryOptions({
       await supabase
         .from("invoice_runs")
         .select(RUN_LIST_COLUMNS)
-        .eq("status", "completed")
+        .in("status", ["completed", "failed"])
         .neq("assigned_queue", "None")
         .is("reviewer_action", null)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(200),
     ),
 });
@@ -103,4 +105,34 @@ export const contractRatesQuery = queryOptions({
 export const settingsQuery = queryOptions({
   queryKey: ["settings"],
   queryFn: async () => unwrap(await supabase.from("settings").select("*").order("key")),
+});
+
+export const dashboardSummaryQuery = queryOptions({
+  queryKey: ["runs", "summary"],
+  queryFn: async () => {
+    const [kpis, decisions] = await Promise.all([
+      supabase.from("run_kpis").select("*").single(),
+      supabase.from("run_decision_counts").select("*").order("decision"),
+    ]);
+    return { kpis: unwrap(kpis), decisions: unwrap(decisions) };
+  },
+});
+
+export interface RunFilters { q?: string; decision?: string; queue?: string; date?: string; page?: number }
+export const filteredRunsQuery = (filters: RunFilters) => queryOptions({
+  queryKey: ["runs", "filtered", filters],
+  queryFn: async () => {
+    let request = supabase.from("invoice_runs").select(RUN_LIST_COLUMNS, { count: "exact" });
+    const q = (filters.q ?? "").replace(/[^a-zA-Z0-9 _-]/g, "").slice(0, 80);
+    if (q) request = request.or(`invoice_number.ilike.%${q}%,file_name.ilike.%${q}%,vendor_id.ilike.%${q}%,po_number.ilike.%${q}%`);
+    if (filters.decision) request = request.eq("decision", filters.decision);
+    if (filters.queue) request = request.eq("assigned_queue", filters.queue);
+    if (filters.date && /^\d{4}-\d{2}-\d{2}$/.test(filters.date)) {
+      const day = Date.parse(filters.date);
+      if (Number.isFinite(day)) request = request.gte("created_at", new Date(day).toISOString()).lt("created_at", new Date(day + 86400000).toISOString());
+    }
+    const offset = (Math.max(1, filters.page ?? 1) - 1) * 25;
+    const result = await request.order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + 24);
+    return { rows: unwrap(result), count: result.count ?? 0 };
+  },
 });

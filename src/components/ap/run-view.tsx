@@ -5,6 +5,9 @@ import { useEffect, useState } from "react";
 import { InvoicePreview } from "@/components/ap/invoice-preview";
 import { StageDetails } from "@/components/ap/stage-details";
 import { Pill, STATUS_WORD, StageIcon, decisionTone } from "@/components/ap/status";
+import { ReviewerActions } from "@/components/ap/reviewer-actions";
+import { DecisionGuide } from "@/components/ap/decision-guide";
+import { paymentStatus } from "@/lib/ap/rules";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useProcessInvoice } from "@/hooks/use-process-invoice";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
-import { dateTime, money, seconds } from "@/lib/ap/format";
+import { dateTime, seconds } from "@/lib/ap/format";
 import { auditQuery } from "@/lib/ap/queries";
 import type { StageStatus } from "@/lib/ap/types";
 import { cn } from "@/lib/utils";
@@ -119,6 +122,7 @@ function AuditTrail({ runId }: { runId: string }) {
 
 function DecisionCard({ run }: { run: Run }) {
   const failed = run.status === "failed";
+  const payment = paymentStatus(run.decision, run.approved_amount, run.invoice_total);
   const tone = failed ? "danger" : decisionTone(run.decision);
   return (
     <section
@@ -134,17 +138,17 @@ function DecisionCard({ run }: { run: Run }) {
         </div>
         {failed ? null : (
           <div className="text-right">
-            <p className="text-xs font-medium text-muted-foreground">Approved to pay</p>
-            <p className="text-2xl font-semibold tracking-tight tabular-nums md:text-3xl">{money(run.approved_amount)}</p>
-            <p className="text-sm text-muted-foreground">of {money(run.invoice_total)} invoiced</p>
+            <p className="text-xs font-medium text-muted-foreground">{payment.label}</p>
+            <p className="text-2xl font-semibold tracking-tight tabular-nums md:text-3xl">{payment.amount}</p>
+            {payment.sub ? <p className="text-sm text-muted-foreground">{payment.sub}</p> : null}
           </div>
         )}
       </div>
 
       <p className="mt-5 max-w-3xl text-[15px] leading-relaxed text-foreground">{run.reasoning}</p>
 
-      <dl className="mt-6 grid gap-x-8 gap-y-4 border-t border-foreground/10 pt-5 text-sm sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-        <div className="min-w-0">
+      <dl className="mt-6 grid gap-x-8 gap-y-4 border-t border-foreground/10 pt-5 text-sm sm:grid-cols-2">
+        <div className="min-w-0 sm:col-span-2">
           <dt className="text-xs font-medium text-muted-foreground">Next action</dt>
           <dd className="mt-1 font-medium">{run.next_action}</dd>
         </div>
@@ -243,11 +247,14 @@ export function RunView({ run, stages }: { run: Run; stages: Stage[] }) {
   }, [processing, stages, run.created_at]);
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <section aria-label="Invoice preview" className="min-w-0 lg:sticky lg:top-8 lg:self-start">
         <div className="rounded-xl border border-border bg-muted p-3">
           <div className="lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
-            <InvoicePreview path={run.file_path} fileName={run.file_name} />
+            <Dialog>
+              <DialogTrigger asChild><button type="button" aria-label="Open invoice full size" className="block w-full cursor-zoom-in rounded-md text-left focus-visible:ring-3 focus-visible:ring-ring"><InvoicePreview path={run.file_path} fileName={run.file_name} /></button></DialogTrigger>
+              <DialogContent className="max-h-[94vh] w-[95vw] max-w-5xl overflow-y-auto"><DialogHeader><DialogTitle>Invoice original</DialogTitle><DialogDescription>{run.file_name}</DialogDescription></DialogHeader><InvoicePreview path={run.file_path} fileName={run.file_name} /></DialogContent>
+            </Dialog>
           </div>
         </div>
         <p className="mt-3 truncate text-xs text-muted-foreground" suppressHydrationWarning>
@@ -278,9 +285,10 @@ export function RunView({ run, stages }: { run: Run; stages: Stage[] }) {
             ) : null}
           </div>
         ) : (
-          <DecisionCard run={run} />
+          <div className="space-y-4"><DecisionCard run={run} /><ReviewerActions run={run} /></div>
         )}
 
+        <DecisionGuide />
         <section aria-label="Processing steps">
           <h2 className="mb-5 text-sm font-semibold tracking-wide text-muted-foreground uppercase">How this was checked</h2>
           <ol>

@@ -65,6 +65,7 @@ export function ConfidenceChip({ value }: { value: number | null | undefined }) 
 
 export function ResultPill({ result }: { result: string }) {
   if (result === "pass" || result === "match") return <Pill tone="success"><Check className="size-3" />Pass</Pill>;
+  if (result === "warning") return <Pill tone="warning"><AlertTriangle className="size-3" />Warning</Pill>;
   if (result === "warn") return <Pill tone="warning"><AlertTriangle className="size-3" />Short-pay</Pill>;
   if (result === "fail" || result === "mismatch") return <Pill tone="danger"><X className="size-3" />Fail</Pill>;
   return <Pill tone="neutral">Info</Pill>;

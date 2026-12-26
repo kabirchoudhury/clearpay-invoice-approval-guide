@@ -15,6 +15,13 @@
       "when": 1798171554179,
       "tag": "0001_dashboard_totals",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798261233483,
+      "tag": "0002_demo_reviewer_actions",
+      "breakpoints": true
     }
   ]
 }

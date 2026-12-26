@@ -418,7 +418,18 @@ export type Database = {
       }
     }
     Functions: {
-      [_ in never]: never
+      record_demo_review: {
+        Args: {
+          p_action: string
+          p_amount: number
+          p_note: string
+          p_reviewer: string
+          p_run: string
+        }
+        Returns: undefined
+      }
+      reset_demo_runs: { Args: { p_before: string }; Returns: undefined }
+      route_demo_manual: { Args: { p_run: string }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

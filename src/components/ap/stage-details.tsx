@@ -189,7 +189,7 @@ function PoDetail({ d }: { d: PoResult["details"] }) {
             <tbody>
               {d.rows.map((r, i) => (
                 <tr key={`${r.invoice_description}-${i}`}>
-                  <Td>{r.invoice_description}</Td>
+                  <Td>{r.bundled ? <ul className="space-y-1">{r.bundled.map((l, n) => <li key={n}>{l.description} <span className="text-muted-foreground">{money(l.amount)}</span></li>)}</ul> : r.invoice_description}</Td>
                   <Td right className="font-medium">{money(r.invoice_amount)}</Td>
                   <Td className="text-muted-foreground">{r.po_description ?? "Not on PO"}</Td>
                   <Td right>{money(r.po_amount)}</Td>
@@ -206,7 +206,7 @@ function PoDetail({ d }: { d: PoResult["details"] }) {
         <div>
           <Label>PO remaining balance</Label>
           <p className="flex flex-wrap items-center gap-2 text-sm">
-            <ResultPill result={d.balance.result} />
+            <ResultPill result={d.fully_invoiced ? "warning" : d.balance.result} />
             <span>{d.balance.note}</span>
           </p>
         </div>
@@ -232,6 +232,7 @@ function DuplicateDetail({ d }: { d: DuplicateResult["details"] }) {
           ["Earlier runs checked", String(d.checked_runs)],
         ]}
       />
+      {d.supporting_evidence?.length ? <p className="rounded-md bg-warning-soft p-3 text-sm text-warning">{d.supporting_evidence.join(" ")}</p> : null}
       {all.length === 0 ? (
         <p className="text-sm text-muted-foreground">No earlier invoice shares this number or the same total within 30 days.</p>
       ) : (
