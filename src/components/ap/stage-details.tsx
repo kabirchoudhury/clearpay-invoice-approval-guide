@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Maximize2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { ConfidenceChip, Pill, ResultPill } from "@/components/ap/status";
 import { dateTime, money, shortDate } from "@/lib/ap/format";
 import { DECISION_PRIORITY } from "@/lib/ap/rules";
@@ -33,12 +35,33 @@ function Td({ children, right, className }: { children: ReactNode; right?: boole
     </td>
   );
 }
-function TableWrap({ children }: { children: ReactNode }) {
+const TABLE_CLASS =
+  "w-full border-collapse [&_tbody_tr]:border-t [&_tbody_tr]:border-border [&_thead]:bg-muted";
+
+/** A check table that fits its column, with an "Expand" button that opens it full width. */
+function TableWrap({ children, title = "Details" }: { children: ReactNode; title?: string }) {
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
-      <table className="w-full min-w-[720px] border-collapse [&_tbody_tr]:border-t [&_tbody_tr]:border-border [&_thead]:bg-muted">
-        {children}
-      </table>
+    <div className="space-y-2">
+      <div className="overflow-x-auto rounded-md border border-border">
+        <table className={cn(TABLE_CLASS, "min-w-[640px]")}>{children}</table>
+      </div>
+      <Dialog>
+        <DialogTrigger asChild>
+          <Button type="button" variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-xs text-muted-foreground">
+            <Maximize2 className="size-3.5" />
+            Expand table
+          </Button>
+        </DialogTrigger>
+        <DialogContent className="max-h-[90vh] w-[96vw] max-w-7xl overflow-y-auto sm:max-w-7xl">
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>The same check, shown full width.</DialogDescription>
+          </DialogHeader>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className={TABLE_CLASS}>{children}</table>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -72,7 +95,7 @@ function ExtractionDetail({ d }: { d: ExtractionDetails }) {
     <div className="space-y-5">
       <div>
         <Label>Fields read</Label>
-        <TableWrap>
+        <TableWrap title="Fields read">
           <thead>
             <tr><Th>Field</Th><Th>Value</Th><Th>Text on the invoice</Th><Th right>Confidence</Th></tr>
           </thead>
@@ -90,7 +113,7 @@ function ExtractionDetail({ d }: { d: ExtractionDetails }) {
       </div>
       <div>
         <Label>Line items</Label>
-        <TableWrap>
+        <TableWrap title="Line items">
           <thead>
             <tr><Th>Description</Th><Th>Charge type</Th><Th right>Qty</Th><Th right>Rate</Th><Th right>Amount</Th><Th right>Confidence</Th></tr>
           </thead>
@@ -136,7 +159,7 @@ function VendorDetail({ d }: { d: VendorResult["details"] }) {
         {d.candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground">No vendor record matched "{d.extracted_name}".</p>
         ) : (
-          <TableWrap>
+          <TableWrap title="Vendor records considered">
             <thead><tr><Th>Record</Th><Th>Branch</Th><Th>Status</Th><Th>Matched on</Th><Th>Outcome</Th></tr></thead>
             <tbody>
               {d.candidates.map((c) => (
@@ -184,7 +207,7 @@ function PoDetail({ d }: { d: PoResult["details"] }) {
       {d.rows.length > 0 ? (
         <div>
           <Label>Line-by-line match</Label>
-          <TableWrap>
+          <TableWrap title="Line-by-line match">
             <thead><tr><Th>Invoice line</Th><Th right>Invoice</Th><Th>PO / contract</Th><Th right>Expected</Th><Th right>Variance</Th><Th>Rule</Th><Th right>Result</Th></tr></thead>
             <tbody>
               {d.rows.map((r, i) => (
@@ -236,7 +259,7 @@ function DuplicateDetail({ d }: { d: DuplicateResult["details"] }) {
       {all.length === 0 ? (
         <p className="text-sm text-muted-foreground">No earlier invoice shares this number or the same total within 30 days.</p>
       ) : (
-        <TableWrap>
+        <TableWrap title="Duplicate search">
           <thead><tr><Th>Invoice</Th><Th>Vendor</Th><Th>Date</Th><Th right>Total</Th><Th>Status</Th><Th>Finding</Th></tr></thead>
           <tbody>
             {all.map((m, i) => {
