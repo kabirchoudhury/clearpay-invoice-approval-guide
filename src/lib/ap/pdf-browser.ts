@@ -1,9 +1,13 @@
 // Browser-only PDF helpers. pdf.js is loaded on demand so it never runs during server rendering.
-import type { PDFDocumentProxy } from "pdfjs-dist";
+// We load pdf.js's "legacy" build: the standard build of pdf.js 6 relies on very new browser
+// features (Uint8Array.toHex, Map.getOrInsertComputed, Math.sumPrecise) and fails on browsers
+// that are even a few months old with "a.toHex is not a function". The legacy build carries
+// its own polyfills for the page script and the worker, so it reads the same PDFs everywhere.
+import type { PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 export async function openPdf(data: ArrayBuffer): Promise<PDFDocumentProxy> {
-  const pdfjs = await import("pdfjs-dist");
-  const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const worker = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   // pdf.js takes ownership of the buffer, so hand it a copy.
   return pdfjs.getDocument({ data: data.slice(0) }).promise;
