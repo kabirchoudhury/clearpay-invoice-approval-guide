@@ -247,7 +247,7 @@ export function RunView({ run, stages }: { run: Run; stages: Stage[] }) {
   }, [processing, stages, run.created_at]);
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid gap-8 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
       <section aria-label="Invoice preview" className="min-w-0 lg:sticky lg:top-8 lg:self-start">
         <div className="rounded-xl border border-border bg-muted p-3">
           <div className="lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
